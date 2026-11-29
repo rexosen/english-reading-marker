@@ -55,11 +55,15 @@
   }
 
   // ---- 3. localStorage 写回镜像 ----------------------------------------------
+  // 注意：在 WebKit / WKWebView 中，直接给 window.localStorage.setItem 赋值会被
+  // Storage 的命名属性 setter 拦截（不会覆盖原型方法），必须劫持 Storage.prototype。
   var mirror = window.__storageMirror__ || {};
   var store = window.localStorage;
-  if (store && typeof store.setItem === 'function') {
-    var rawSet = store.setItem.bind(store);
-    var rawRemove = store.removeItem.bind(store);
+  if (store && typeof Storage !== 'undefined' && Storage.prototype) {
+    var proto = Storage.prototype;
+    var rawSet = proto.setItem;
+    var rawRemove = proto.removeItem;
+    var rawClear = proto.clear;
 
     function persist(key, value) {
       if (mirror[key] === value) return;          // 内容没变就不发（省掉大量重复写盘）
@@ -68,23 +72,54 @@
       post('storage', { key: key, value: value }, 'mirror-' + sequence);   // 不等回包
     }
 
-    store.setItem = function (key, value) {
-      var text = value == null ? '' : String(value);
-      rawSet(key, text);
-      persist(String(key), text);
-    };
-    store.removeItem = function (key) {
-      rawRemove(key);
-      persist(String(key), '');
-    };
-    // clear() 要把镜像一起清空，否则下次启动又被快照灌回来
-    if (typeof store.clear === 'function') {
-      var rawClear = store.clear.bind(store);
-      store.clear = function () {
-        rawClear();
-        Object.keys(mirror).forEach(function (key) { persist(key, ''); });
-      };
+    function syncAllKnown() {
+      ['reader-v1', 'listening-v1', 'reader-backups-v1'].forEach(function (key) {
+        try {
+          var val = store.getItem(key);
+          if (val !== null) persist(key, String(val));
+        } catch (e) { }
+      });
     }
+
+    try {
+      Object.defineProperty(proto, 'setItem', {
+        configurable: true,
+        writable: true,
+        value: function (key, value) {
+          var text = value == null ? '' : String(value);
+          rawSet.call(this, key, text);
+          if (this === store) persist(String(key), text);
+        }
+      });
+      Object.defineProperty(proto, 'removeItem', {
+        configurable: true,
+        writable: true,
+        value: function (key) {
+          rawRemove.call(this, key);
+          if (this === store) persist(String(key), '');
+        }
+      });
+      if (typeof rawClear === 'function') {
+        Object.defineProperty(proto, 'clear', {
+          configurable: true,
+          writable: true,
+          value: function () {
+            rawClear.call(this);
+            if (this === store) {
+              Object.keys(mirror).forEach(function (key) { persist(key, ''); });
+            }
+          }
+        });
+      }
+    } catch (e) { }
+
+    // 切后台 / 页面卸载前再兜底同步一次，避免漏写
+    window.addEventListener('pagehide', syncAllKnown);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') syncAllKnown();
+    });
+    // 启动时若 localStorage 有旧数据而镜像尚未落盘，补写一份到原生
+    syncAllKnown();
   }
 
   // ---- 4. 快照回填后的提示 ----------------------------------------------------

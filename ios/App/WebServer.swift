@@ -24,12 +24,31 @@ final class WebServer {
         self.rootURL = rootURL
     }
 
+    /// 优先使用固定回环端口，确保 WKWebView 的 localStorage Origin（协议+主机+端口）
+    /// 跨重启保持一致；若固定端口被占用再回退到随机端口（由 StorageMirror 兜底）。
+    private static let preferredPorts: [UInt16] = [48765, 48766, 48767]
+
     func start(completion: @escaping (URL?) -> Void) {
+        if let baseURL, listener != nil {
+            completion(baseURL)
+            return
+        }
+        let candidates: [NWEndpoint.Port] = Self.preferredPorts.compactMap { NWEndpoint.Port(rawValue: $0) } + [.any]
+        startNext(candidates: candidates, index: 0, completion: completion)
+    }
+
+    private func startNext(candidates: [NWEndpoint.Port], index: Int, completion: @escaping (URL?) -> Void) {
+        guard index < candidates.count else {
+            completion(nil)
+            return
+        }
+        let port = candidates[index]
         let params = NWParameters.tcp
-        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: port)
         params.allowLocalEndpointReuse = true
         guard let listener = try? NWListener(using: params) else {
-            completion(nil); return
+            startNext(candidates: candidates, index: index + 1, completion: completion)
+            return
         }
         self.listener = listener
         var finished = false
@@ -56,13 +75,20 @@ final class WebServer {
             guard let self else { return }
             switch state {
             case .ready:
-                if let port = listener?.port {
-                    self.baseURL = URL(string: "http://127.0.0.1:\(port.rawValue)/")
+                if let boundPort = listener?.port {
+                    self.baseURL = URL(string: "http://127.0.0.1:\(boundPort.rawValue)/")
                     finish(self.baseURL)
                 } else {
+                    self.stop()
                     finish(nil)
                 }
-            case .failed, .cancelled:
+            case .failed:
+                guard !finished else { return }
+                finished = true
+                self.stop()
+                self.startNext(candidates: candidates, index: index + 1, completion: completion)
+            case .cancelled:
+                guard !finished else { return }
                 self.stop()
                 finish(nil)
             default:
@@ -72,8 +98,9 @@ final class WebServer {
         listener.start(queue: queue)
         queue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self, !finished else { return }
+            finished = true
             self.stop()
-            finish(nil)
+            self.startNext(candidates: candidates, index: index + 1, completion: completion)
         }
     }
 

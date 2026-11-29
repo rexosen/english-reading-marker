@@ -333,6 +333,17 @@ function markCurrentSentence(status){const s=currentSentenceRange();if(!s)return
  updateMissedCount();updateSentenceMarkButtons();
  if(typeof updateReader==='function')updateReader();
 }
+function prefetchAudio(texts){
+ if(!texts||!texts.length||state.audio?.source==='system')return;
+ const list=texts.filter(t=>typeof t==='string'&&t.trim()).slice(0,4);
+ if(!list.length)return;
+ nativeCall('prefetch',{texts:list,accent:state.audio?.accent||'us',source:state.audio?.source||'dictionary'}).catch(()=>{});
+}
+function prefetchArticleHead(){
+ const a=article();if(!a)return;
+ const ranges=splitSentences(a.text);
+ if(ranges.length)prefetchAudio(ranges.slice(0,3).map(r=>r.text));
+}
 function startFullReading(){
  const a=article();if(!a)return;
  setPlayerDrawer(false);stopSequence();
@@ -389,7 +400,7 @@ function installSentenceControls(){
  $('playerDrawerClose').onclick=()=>setPlayerDrawer(false);
  if($('playerBackdrop'))$('playerBackdrop').onclick=()=>setPlayerDrawer(false);
  $('saveCurrentSentence').onclick=()=>{setPlayerDrawer(false);const s=sentenceSession?.ranges[sentenceSession.index]||splitSentences(article().text).find(s=>s.end>(selected?.start||0));if(!s)return;selected={article_id:activeId,start:s.start,end:s.end,word:s.text};currentDefinition='';saveSelectedSentence();};
- refreshSpeedUI();updatePlayButton();updateMissedCount();updateSentenceMarkButtons();
+ refreshSpeedUI();updatePlayButton();updateMissedCount();updateSentenceMarkButtons();prefetchArticleHead();
 }
 function highlightSentence(start,end){document.querySelectorAll('#readingArea .token').forEach(t=>t.classList.toggle('speaking',+t.dataset.start<end&&+t.dataset.end>start));}
 function stopSequence(){
@@ -427,6 +438,8 @@ function playSentence(){
  $('sentenceStatus').textContent='第 '+(session.index+1)+'/'+session.ranges.length+' 句 · 第 '+(session.round+1)+'/'+repeat+' 遍';
  updateSentenceMarkButtons();
  session.id=uuid();nativeCall('speak',{text:s.text,...state.audio,request_id:session.id}).catch(e=>{stopSequence();toast(e.message);});
+ const pos=session.order.indexOf(session.index);
+ if(pos>=0){const nextTexts=session.order.slice(pos+1,pos+4).map(idx=>session.ranges[idx]?.text).filter(Boolean);prefetchAudio(nextTexts);}
 }
 window.nativeSpeechDone=(id,error)=>{
  if(fullSpeechId&&id===fullSpeechId){
@@ -570,7 +583,7 @@ function openDictation(){
  overlay.onclick=event=>{if(event.target===overlay)close();};
  const info=$('dictationInfo'),typed=$('dictationTyped'),result=$('dictationResult');
  function show(){typed.value='';result.innerHTML='';info.textContent='第 '+(session.index+1)+'/'+ranges.length+' 句 · 原文已隐藏，播放后听写，再对照';}
- function play(){nativeCall('speak',{text:ranges[session.index].text,...state.audio}).catch(e=>toast(e.message));}
+ function play(){nativeCall('speak',{text:ranges[session.index].text,...state.audio}).catch(e=>toast(e.message));prefetchAudio(ranges.slice(session.index+1,session.index+3).map(r=>r.text));}
  async function addMissedWord(word){
   const clean=SyncCore.normalizeWord(word);if(!clean)return;
   if(allWords().some(existing=>SyncCore.sameWord(existing.word,clean))){toast('“'+clean+'”已经在生词本里了');return;}

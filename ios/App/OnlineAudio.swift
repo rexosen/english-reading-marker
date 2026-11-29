@@ -27,6 +27,38 @@ final class OnlineAudio: NSObject, AVAudioPlayerDelegate {
     private var accent = "us"
     private var speed: Double = 0.75
     private var single = false
+    private let prefetchQueue = DispatchQueue(label: "cn.readingdesk.prefetch", qos: .utility)
+    private let prefetchLock = NSLock()
+    private var prefetchGeneration = 0
+
+    /// 后台预加载接下来的句子或分块（低优先级，被新请求替代时立即中止）
+    func prefetch(texts: [String], accent: String) {
+        let items: [(String, Bool)] = texts.flatMap { raw -> [(String, Bool)] in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return [] }
+            if Self.isSingleWord(trimmed) { return [(trimmed, true)] }
+            return Self.split(trimmed).map { ($0, false) }
+        }
+        guard !items.isEmpty else { return }
+        prefetchLock.lock()
+        prefetchGeneration += 1
+        let gen = prefetchGeneration
+        prefetchLock.unlock()
+        prefetchQueue.async { [weak self] in
+            guard let self, let provider = self.pronunciationProvider else { return }
+            for (chunk, isSingle) in items {
+                self.prefetchLock.lock()
+                let current = self.prefetchGeneration
+                self.prefetchLock.unlock()
+                if current != gen { return }
+                do {
+                    _ = try provider(chunk, accent, isSingle)
+                } catch {
+                    return
+                }
+            }
+        }
+    }
 
     /// 是否占用了在线播放通道（决定 action=pause 走在线分支还是系统分支）
     var isActive: Bool { player != nil || !chunks.isEmpty }
@@ -51,6 +83,10 @@ final class OnlineAudio: NSObject, AVAudioPlayerDelegate {
         let text = chunks[index]
         let generation = self.generation
         notice(single ? "正在载入词典发音…" : "正在载入在线整句语音…")
+        if index + 1 < chunks.count {
+            let nextSlice = Array(chunks[(index + 1)..<min(chunks.count, index + 3)])
+            prefetch(texts: nextSlice, accent: self.accent)
+        }
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }

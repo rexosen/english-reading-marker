@@ -65,6 +65,13 @@ final class StorageMirror {
         persist(key: "reader-v1", value: text)
     }
 
+    /// 供退后台 / 退出前同步落盘，防止异步队列尚未写完就被系统杀进程
+    func flushSync() {
+        queue.sync {
+            self.flush()
+        }
+    }
+
     // MARK: - 落盘
 
     private func load() {
@@ -87,7 +94,11 @@ final class StorageMirror {
         let tmp = directory.appendingPathComponent("storage-mirror.tmp")
         do {
             try data.write(to: tmp, options: .atomic)
-            _ = try FileManager.default.replaceItemAt(mirrorURL, withItemAt: tmp)
+            if FileManager.default.fileExists(atPath: mirrorURL.path) {
+                _ = try FileManager.default.replaceItemAt(mirrorURL, withItemAt: tmp)
+            } else {
+                try FileManager.default.moveItem(at: tmp, to: mirrorURL)
+            }
         } catch {
             try? FileManager.default.removeItem(at: tmp)
         }

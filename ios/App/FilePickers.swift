@@ -92,12 +92,26 @@ final class FilePickers: NSObject {
 
     func export(text: String, suggestedName: String, type: UTType, success: String, failure: String) {
         guard let host else { return }
-        exportPayload = text
-        exportSuccess = success
-        exportFailure = failure
-        let picker = UIDocumentPickerViewController(forExporting: [URL(fileURLWithPath: suggestedName)],
-                                                    asCopy: false)
-        arm(picker) { _ in }          // 导出只弹提示，不回 JS（与安卓一致）
+        let safeName = URL(fileURLWithPath: suggestedName).lastPathComponent
+        let exportDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ReadingDeskExport", isDirectory: true)
+        try? FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+        let tempURL = exportDir.appendingPathComponent(safeName.isEmpty ? "backup.json" : safeName)
+        do {
+            try Data(text.utf8).write(to: tempURL, options: .atomic)
+        } catch {
+            host.showToast(failure)
+            return
+        }
+        // UIDocumentPickerViewController(forExporting:) 必须传入磁盘上已存在的真实文件 URL，
+        // 否则 iOS 会直接抛出 NSInternalInconsistencyException 闪退。
+        let picker = UIDocumentPickerViewController(forExporting: [tempURL], asCopy: true)
+        arm(picker) { [weak host] result in
+            try? FileManager.default.removeItem(at: tempURL)
+            if case .files = result {
+                host?.showToast(success)
+            }
+        }
         host.present(picker)
     }
 
@@ -166,7 +180,13 @@ final class PickerDriver: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
     }
 
     private func release() {
-        DispatchQueue.main.async { self.host?.dismiss(animated: true) { self.onDismiss?() } }
+        DispatchQueue.main.async {
+            if self.host?.presentedViewController != nil {
+                self.host?.dismiss(animated: true) { self.onDismiss?() }
+            } else {
+                self.onDismiss?()
+            }
+        }
     }
 }
 

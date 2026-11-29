@@ -139,6 +139,14 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 }
                 response = ["ok": true]
 
+            case "prefetch":
+                let accent = (payload["accent"] as? String) == "uk" ? "uk" : "us"
+                let source = (payload["source"] as? String) == "system" ? "system" : "dictionary"
+                if source == "dictionary", let texts = payload["texts"] as? [String] {
+                    online.prefetch(texts: Array(texts.prefix(6)), accent: accent)
+                }
+                response = ["ok": true]
+
             case "pause":
                 DispatchQueue.main.async { [weak self] in self?.togglePause() }
                 response = ["ok": true]
@@ -250,9 +258,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         speech.stop()
     }
 
-    func applicationPaused() { online.pauseForBackground(); speech.stop() }
+    func applicationPaused() { online.pauseForBackground(); speech.stop(); storage.flushSync() }
     func applicationResumed() { online.resumeFromBackground() }
-    func shutdown() { stopAudio(); dictionary.close() }
+    func shutdown() { stopAudio(); storage.flushSync(); dictionary.close() }
 
     // MARK: - 翻译链路：本地词典 → 电脑中转 → Google → 电脑重试
 
