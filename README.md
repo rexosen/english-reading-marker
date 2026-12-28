@@ -1,21 +1,23 @@
 # 英语阅读标记器 (English Reading Marker)
 
-英语阅读学习工具：Windows 桌面版 + Android 版，导入文章、点词查释义、拖选整句翻译、划线标记、生词本导出、学习进度统计，手机与桌面通过局域网双向同步。
+英语阅读学习工具：Windows 桌面版 + Android 版 + iOS 版（三端同步），导入文章、点词查释义、拖选整句翻译、划线标记、生词本与背单词复习、神经语音朗读、学习进度统计，手机与桌面通过局域网双向同步。
 
 ## 功能概览
 - 导入/粘贴 UTF-8 文本文章；保存后按字符位置精确记录划线。
 - 内置 ECDICT 离线词典（768,739 条中文释义），单词本地秒查；句段翻译走 Google/MyMemory 在线接口并持久缓存。
-- 美式/英式发音，四档语速；单词音频取自有道词典并按需缓存，句段使用系统 TTS / edge-tts。
+- 美式/英式发音，五档语速（0.6–1.25）；单词音频取自有道词典并按需缓存，句段使用 Edge TTS 微软神经语音（长连接复用、Happy Eyeballs 快速建连、在途去重与后台预取），失败自动回退系统 TTS。
+- 背单词模块（Windows / Android / iOS 三端同步）：基于生词本与复习记录的间隔重复记忆流程，提供学习统计、释义卡片、语境高亮与选择题自测（`src/memorize.py` / `src/memorize_ui.py` / `memorize.js`）。
 - 生词本独立窗口，支持释义、来源原句与 CSV（UTF-8 BOM，Excel 友好）导出。
 - 学习视图：分句、分组、笔记、复习评分（`src/study.py` / `study_ui.py` / 安卓 `learning.js`）。
 - 听力训练（Windows 与安卓）：逐句“听懂/没听懂”自评与“只重听没听懂句”，听写练习按词对照并给出准确率，0.6–1.25 五档语速。
 - 生词本（Windows 与安卓）：单击条目即朗读该词或词组（词典真人发音优先，断网回落系统/神经网络语音）；自定义分类＋内置「听力／阅读」两类，筛选实时计数；可多选批量归类，右键菜单或 Delete 键删除；「＋ 加入词组」直接录入单词/词组、释义和例句（带 ✎，可再编辑），不必先在文章里划词。CSV 导出跟随当前筛选并带“分类”列。
 - 逐句快捷键（Windows）：焦点在正文时，空格＝暂停/继续朗读，↑＝上一句，↓＝下一句，←／→＝重复当前句（按设定的"遍"数再念一遍），1＝1 倍速、2＝0.75 倍速；逐句切换时正文自动跟随高亮句滚动，光标同步落到当前句；带修饰键的方向键（Shift/Ctrl）与 PageUp/PageDown 保持原有选择与滚动行为。
-- 安卓与 Windows 局域网同步：文章、划线、生词、阅读位置双向同步；6 位一次性配对码，凭证只存哈希，操作按 ID 去重。
+- 局域网同步（Windows ↔ Android / iOS）：文章、划线、生词、复习记录与阅读位置双向同步；6 位一次性配对码，凭证只存哈希，操作按 ID 去重。
 - 数据固定存放于 `%USERPROFILE%/Documents/EnglishReadingMarker/reader.sqlite3`，每天首次打开自动快照备份。
 
 ## 版本与下载
-- 最新安装包见 [Releases](https://github.com/rexosen/english-reading-marker/releases)：Windows 桌面版 v1.4.0、Android 版 v1.8（详见下方最新更新记录）。
+- 源码最新提交已同步 Windows v1.5.0（含背单词与神经语音优化）、Android v2.0（含背单词）、iOS v1.9.1+（含 LiveContainer 兼容与背单词，由 GitHub Actions 自动构建未签名 IPA）。
+- 已发布的安装包见 [Releases](https://github.com/rexosen/english-reading-marker/releases)（当前最新 Release 仍为 Windows v1.4.0 / Android v1.8；最新 iOS 未签名 IPA 可在 [Actions](https://github.com/rexosen/english-reading-marker/actions/workflows/build-ios-ipa.yml) 下载构建产物）。
 - 完整演进记录见下方各版本小节。
 
 ## 快速开始
@@ -36,8 +38,10 @@ Windows/Android 打包脚本会自动引用该文件。ECDICT 采用 MIT 许可�
 ## 关键路径
 - `src/`：Windows 桌面版代码（PySide6）
 - `android/`：Android 版源码与构建脚本
+- `ios/`：iOS 原生壳（WKWebView + Swift，复用安卓 Web 资源与词库）
+- `.github/workflows/build-ios-ipa.yml`：GitHub Actions 自动构建 iOS 未签名 IPA
 - `tests/`：自动化测试
-- `tools/`：词典构建等辅助脚本
+- `tools/`：词典构建与 Web 资源同步脚本（`sync_web_assets.py`）
 - `docs/`：验证记录与功能说明
 - `EnglishReadingMarker.spec` / `build_windows.ps1`：Windows 打包
 
@@ -217,6 +221,17 @@ Windows恢复：预览→用户确认→备份当前→暂存→退出→下次�
   - Windows 端「手机同步」支持勾选「下次启动自动开启局域网同步」。
   - 每日自动备份自动保留最近 30 份（不动手动/迁移备份）；双端均新增「清理语音缓存」入口；安卓 CSV/备份导出移至后台线程。
 - **验证与交付**：Python 135 项测试全过、Node 8 项安卓生词/同步测试全过，`ios/WebResources` 已同步；交付 `outputs/Windows_LAN_v1.4.0`（内嵌安卓 v1.8 APK，桌面快捷方式已更新）与 `outputs/EnglishReadingMarker_Android_v1.8.apk`（versionCode 9）。
+
+## 2026-11-28 ~ 2026-11-29：Windows 1.5.0 + Android 1.9.1 + iOS 1.9.1 稳定化
+- 同步三端至 Windows v1.5.0 / Android v1.9.1 / iOS v1.9.1。
+- **iOS 稳定性修复**：修复 `NWListener` 失败或超时导致的白屏问题；兼容 LiveContainer 运行环境；修复 `WebServer` 在异步发送完成前提前取消 `NWConnection`；修复重启数据丢失及导出备份崩溃问题。
+
+## 2026-12-03（2026-12-28 推送）：背单词模块 + Edge TTS 神经语音性能优化
+- **新增背单词模块（三端共用协议）**：新增 `src/memorize.py`、`src/memorize_ui.py`、`android/app/src/main/assets/memorize.js`、`tests/test_memorize.py`，并在 `tools/sync_web_assets.py` 中同步至 `ios/WebResources/`；导航新增「背单词」入口，提供学习统计、释义卡片、语境高亮与选择题自测。
+- **Edge TTS 神经语音性能优化（`src/neural_speech.py`）**：
+  - 改为单后台事件循环维护**持久化 WebSocket 长连接**，跨句复用，避免每句重复 TCP/TLS/WS 握手。
+  - 引入 IPv4 + Happy Eyeballs 快速建连、在途请求去重（点击正在预取的句子直接复用请求）及按优先级后台预取（`study_ui.py` 朗读与听写时自动预取后续句子）。
+- **验证与构建**：`unittest discover -s tests`（**142 项测试全部通过**），`node --check` 语法检查通过；推送至 `main`（`422cab6`）后已触发并成功完成 GitHub Actions iOS 未签名 IPA 构建。
 
 ## 许可
 MIT License，见 [LICENSE](LICENSE)。离线词典数据来自 [ECDICT](https://github.com/skywind3000/ECDICT)（MIT）。样例文章及用户导入的文章内容版权归原出处所有，分发或公开使用时请注意排除受版权保护的文章文本。
