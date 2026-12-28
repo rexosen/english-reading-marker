@@ -79,7 +79,9 @@ def snapshot(db, client_id):
     conflicts = [dict(r) for r in db.execute('SELECT c.id,s.sync_id AS article_id,c.proposed,a.title AS current_title,s.title_version FROM sync_conflicts c JOIN sync_articles s ON s.article_id=c.article_id JOIN articles a ON a.id=c.article_id WHERE c.client_id=? AND c.resolved=0',(client_id,))]
     manual = [dict(r) for r in db.execute('SELECT id,word,definition,context,created_at FROM vocabulary WHERE article_id IS NULL ORDER BY id')]
     from src.study import study_snapshot
-    return {'instance':db.execute("SELECT value FROM sync_settings WHERE key='instance'").fetchone()[0], 'revision':revision(db), 'articles':articles, 'conflicts':conflicts, 'study':study_snapshot(db), 'vocabulary_manual':manual}
+    from src.memorize import MemorizeRepository
+    mem_snap = MemorizeRepository(db).export_sync_snapshot()
+    return {'instance':db.execute("SELECT value FROM sync_settings WHERE key='instance'").fetchone()[0], 'revision':revision(db), 'articles':articles, 'conflicts':conflicts, 'study':study_snapshot(db), 'vocabulary_manual':manual, 'memorize':mem_snap}
 
 
 def valid_text(value, name, limit=200000):
@@ -108,6 +110,39 @@ def apply_operation(db, op, client_id):
         from src.study import _UNSPECIFIED
         stored_key = set_study(db, op.get('key'), op.get('value'), expected=op.get('expected', _UNSPECIFIED))
         result = {'id': op_id, 'ok': True, 'stored_key': stored_key}
+        db.execute('INSERT INTO sync_operations VALUES (?,?)', (op_id, json.dumps(result)))
+        return result
+    if kind in ('memorize_outcome', 'memorize_checkin', 'memorize_reset', 'memorize_settings'):
+        from src.memorize import MemorizeRepository
+        mem_repo = MemorizeRepository(db)
+        if kind == 'memorize_outcome':
+            card_key = valid_text(op.get('card_key'), '词条编号', 220)
+            outcome = op.get('outcome')
+            if outcome not in ('know', 'vague', 'forgot', 'master'):
+                raise ValueError('背诵结果无效')
+            # Ensure card exists before recording (ignore silently if deleted)
+            if db.execute('SELECT 1 FROM memorize_progress WHERE card_key=?', (card_key,)).fetchone():
+                mem_repo.record_outcome(card_key, outcome)
+        elif kind == 'memorize_checkin':
+            mem_repo.mark_checked_in()
+        elif kind == 'memorize_reset':
+            card_key = valid_text(op.get('card_key'), '词条编号', 220)
+            mem_repo.reset_card(card_key)
+        elif kind == 'memorize_settings':
+            allowed = {}
+            if 'daily_new_limit' in op:
+                allowed['daily_new_limit'] = max(5, min(200, int(op['daily_new_limit'])))
+            if 'daily_review_limit' in op:
+                allowed['daily_review_limit'] = max(10, min(500, int(op['daily_review_limit'])))
+            if 'group_size' in op:
+                allowed['group_size'] = max(5, min(30, int(op['group_size'])))
+            if 'auto_pronounce' in op:
+                allowed['auto_pronounce'] = bool(op['auto_pronounce'])
+            if op.get('order_mode') in ('freq', 'article', 'random'):
+                allowed['order_mode'] = op['order_mode']
+            if allowed:
+                mem_repo.update_settings(**allowed)
+        result = {'id': op_id, 'ok': True}
         db.execute('INSERT INTO sync_operations VALUES (?,?)', (op_id, json.dumps(result)))
         return result
     if kind in ('vocabulary_manual', 'vocabulary_manual_remove'):
@@ -327,15 +362,10 @@ class LanSyncService:
                         elif self.path=='/tts':
                             text=valid_text(payload.get('text'),'待朗读内容',600)
                             accent=payload.get('accent') if payload.get('accent') in ('us','uk') else 'us'
-                            voice='en-GB-SoniaNeural' if accent=='uk' else 'en-US-AriaNeural'
                             try:
-                                import asyncio,edge_tts
-                                async def collect():
-                                    audio=bytearray()
-                                    async for chunk in edge_tts.Communicate(text,voice).stream():
-                                        if chunk.get('type')=='audio':audio.extend(chunk['data'])
-                                    return bytes(audio)
-                                audio=asyncio.run(asyncio.wait_for(collect(),timeout=12))
+                                from src.neural_speech import synthesize as synthesize_neural
+                                path=synthesize_neural(text,accent=accent,speed=1.0)
+                                audio=path.read_bytes()
                                 if not audio or len(audio)>512000:raise RuntimeError('语音服务未返回可用音频')
                                 self.send_response(200);self.send_header('Content-Type','audio/mpeg');self.send_header('Content-Length',str(len(audio)));self.end_headers();self.wfile.write(audio)
                             except Exception:

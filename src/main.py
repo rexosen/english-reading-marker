@@ -15,11 +15,12 @@ if getattr(sys, "frozen", False):
         if _dll_path.exists():
             _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(_dll_path)))
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, QLocale, QPoint, QTimer, QUrl, QSettings, QLockFile
+from PySide6.QtCore import QEvent, QObject, QRunnable, QThreadPool, Qt, Signal, QLocale, QPoint, QTimer, QUrl, QSettings, QLockFile
 from PySide6.QtTextToSpeech import QTextToSpeech
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtGui import QAction, QColor, QIcon, QTextCharFormat, QTextCursor, QFont, QDesktopServices, QPainter, QImage
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSizePolicy,
@@ -161,6 +163,16 @@ class ReadingTextEdit(QTextEdit):
 
     def keyPressEvent(self, event):
         """Space pauses/resumes; Up/Down step; Left/Right replay; 1/2 speed; Y/N listening mark."""
+        mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if mods == Qt.KeyboardModifier.NoModifier:
+            if event.key() == Qt.Key.Key_1:
+                event.accept()
+                self.speech_speed_requested.emit(1.0)
+                return
+            if event.key() == Qt.Key.Key_2:
+                event.accept()
+                self.speech_speed_requested.emit(0.75)
+                return
         if event.modifiers() == Qt.KeyboardModifier.NoModifier:
             if event.key() == Qt.Key.Key_Space:
                 event.accept()
@@ -173,14 +185,6 @@ class ReadingTextEdit(QTextEdit):
             if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
                 event.accept()
                 self.sentence_repeat_requested.emit()
-                return
-            if event.key() == Qt.Key.Key_1:
-                event.accept()
-                self.speech_speed_requested.emit(1.0)
-                return
-            if event.key() == Qt.Key.Key_2:
-                event.accept()
-                self.speech_speed_requested.emit(0.75)
                 return
             if event.key() == Qt.Key.Key_Y:
                 event.accept()
@@ -421,6 +425,12 @@ class MainWindow(StudyUi, QMainWindow):
         self.audio_engine = str(self.audio_settings.value("engine", "neural"))
         self.neural = NeuralSpeech(self)
         self.neural.errorOccurred.connect(self._on_neural_failed)
+        self._prefetch_timer = QTimer(self)
+        self._prefetch_timer.setSingleShot(True)
+        self._prefetch_timer.setInterval(400)
+        self._prefetch_timer.timeout.connect(self._prefetch_current_article_head)
+        if self.audio_engine == "neural":
+            QTimer.singleShot(250, self._warmup_neural_if_needed)
 
         self.setWindowTitle(APP_NAME)
         self.setAcceptDrops(True)
@@ -445,6 +455,36 @@ class MainWindow(StudyUi, QMainWindow):
         self.auto_start_sync = str(self.audio_settings.value("auto_start_sync", "false")).lower() == "true"
         if self.auto_start_sync:
             self._start_sync_service_silent()
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
+    @staticmethod
+    def _is_text_input_widget(widget: object) -> bool:
+        if isinstance(widget, (QLineEdit, QAbstractSpinBox)):
+            return True
+        if isinstance(widget, (QTextEdit, QPlainTextEdit)):
+            return not widget.isReadOnly()
+        if isinstance(widget, QComboBox):
+            return widget.isEditable()
+        return False
+
+    def eventFilter(self, obj, event):
+        if (
+            event.type() == QEvent.Type.KeyPress
+            and isinstance(obj, QWidget)
+            and obj.window() is self
+            and QApplication.activeModalWidget() is None
+            and QApplication.activePopupWidget() is None
+        ):
+            mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+            if mods == Qt.KeyboardModifier.NoModifier and event.key() in (Qt.Key.Key_1, Qt.Key.Key_2):
+                focus = QApplication.focusWidget()
+                if not self._is_text_input_widget(obj) and not self._is_text_input_widget(focus):
+                    self.set_speech_speed(1.0 if event.key() == Qt.Key.Key_1 else 0.75)
+                    event.accept()
+                    return True
+        return super().eventFilter(obj, event)
 
     def apply_global_theme(self, theme_name: str) -> None:
         self._current_theme_name = theme_name
@@ -485,6 +525,11 @@ class MainWindow(StudyUi, QMainWindow):
         header.addWidget(title)
         header.addStretch(1)
 
+        self.memorize_button = QPushButton("背单词")
+        self.memorize_button.setToolTip("扇贝模式背诵《阅读必背词汇本》（词汇 + 短语一起背）")
+        self.memorize_button.clicked.connect(self.open_memorize)
+        self._themed_icons.append((self.memorize_button, "book", False))
+
         self.stats_button = QPushButton("学习统计")
         self.stats_button.clicked.connect(self.open_stats)
         self._themed_icons.append((self.stats_button, "stats", False))
@@ -507,6 +552,7 @@ class MainWindow(StudyUi, QMainWindow):
         export_button.clicked.connect(self.open_vocabulary)
         self._themed_icons.append((export_button, "book", True))
 
+        header.addWidget(self.memorize_button)
         header.addWidget(self.stats_button)
         header.addWidget(self.sync_button)
         header.addWidget(paste_button)
@@ -1525,6 +1571,8 @@ class MainWindow(StudyUi, QMainWindow):
         self.selected_word_label.setText("尚未选择单词")
         self.definition_label.setText("右键单词查看释义；先拖选内容再右键，可翻译整句或整段。")
         self.status_label.setText("右键查词 / 翻译；工具栏支持所选内容与全文朗读。")
+        if self.audio_engine == "neural":
+            self._prefetch_timer.start()
 
     def _apply_annotations(self, article_id: int) -> None:
         t = get_theme(self._current_theme_name)
@@ -1744,6 +1792,9 @@ class MainWindow(StudyUi, QMainWindow):
             self.audio_settings.sync()
             self.status_label.setText("发音设置已保存。")
             self._refresh_audio_button_text()
+            if self.audio_engine == "neural" and self.isVisible():
+                self.neural.warmup()
+                self._prefetch_timer.start()
 
     def _refresh_audio_button_text(self) -> None:
         self.audio_settings_button.setText(f"🔊 {float(self.audio_speed):g} 倍速")
@@ -1774,6 +1825,15 @@ class MainWindow(StudyUi, QMainWindow):
         self.speech.setRate((speed - 1) * 1.2)
         self._refresh_audio_button_text()
         self.status_label.setText(f"已切换 {speed:g} 倍速（{hint}）。")
+        if self.audio_engine == "neural" and self.isVisible():
+            if getattr(self, "_sentence_active", False) and getattr(self, "_sentences", None):
+                order = self._sentence_order()
+                pos = order.index(self._sentence_index) if self._sentence_index in order else 0
+                upcoming = [self._sentences[idx][2] for idx in order[pos : pos + 4]]
+                if upcoming:
+                    self.neural.prefetch(upcoming, accent=self.audio_accent, speed=self.audio_speed)
+            else:
+                self._prefetch_timer.start()
 
     def stop_audio(self):
         self.cancel_sentence_sequence()
@@ -1822,6 +1882,26 @@ class MainWindow(StudyUi, QMainWindow):
         if self._audio_text and getattr(self, "_word_generation", -1) == self.audio_request_id:
             self._speak_system(self._audio_text)
             self.status_label.setText("词典音频播放失败，已改用系统英文语音。")
+
+    def _warmup_neural_if_needed(self):
+        if self.audio_engine == "neural" and self.isVisible():
+            self.neural.warmup()
+
+    def _prefetch_current_article_head(self):
+        if self.audio_engine != "neural" or not self.isVisible():
+            return
+        text = self.reader.toPlainText()
+        if not text.strip():
+            return
+        from src.study import sentence_ranges
+        sentences = sentence_ranges(text)
+        if not sentences:
+            return
+        offset = qt_offset_to_python(text, self.reader.textCursor().position())
+        start_idx = next((i for i, s in enumerate(sentences) if s[1] > offset), 0)
+        upcoming = [s[2] for s in sentences[start_idx : start_idx + 3]]
+        if upcoming:
+            self.neural.prefetch(upcoming, accent=self.audio_accent, speed=self.audio_speed)
 
     def _speak_system(self, text):
         if self.audio_engine == "neural":
@@ -1872,6 +1952,9 @@ class MainWindow(StudyUi, QMainWindow):
             self.speech.pause()
 
     def closeEvent(self, event):
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
         self.save_reading_progress()
         self._loading_article = True
         self.sync_timer.stop()
@@ -1879,6 +1962,8 @@ class MainWindow(StudyUi, QMainWindow):
         if self.sync_service:
             self.sync_service.stop()
         self.stop_audio()
+        self._prefetch_timer.stop()
+        self.neural.shutdown()
         self.vocabulary_dialog.close()
         self.lookup_request_id += 1
         super().closeEvent(event)

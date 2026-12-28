@@ -28,6 +28,8 @@ public class MainActivity extends Activity {
     volatile String spokenText="", utterance="";
     volatile int speechOffset=0, baseOffset=0, chunkEnd=0;
     ExecutorService executor=Executors.newFixedThreadPool(4);
+    ExecutorService prefetchExecutor=Executors.newSingleThreadExecutor();
+    AtomicInteger prefetchGeneration=new AtomicInteger();
     SQLiteDatabase dictionary;
     String pendingCsv, pendingBackup;
     String pendingFileRequest="";
@@ -197,11 +199,34 @@ public class MainActivity extends Activity {
             playOnlineChunk(chunks,0,accent,speed,generation,isSingleWord(text));
         }else speakSystem(text,accent,speed);
     }
+    void prefetchOnline(java.util.List<String> texts,String accent){
+        if(destroyed||texts==null||texts.isEmpty())return;
+        final int gen=prefetchGeneration.incrementAndGet();
+        final java.util.List<String> items=new java.util.ArrayList<>();
+        for(String raw:texts){
+            if(raw==null)continue;
+            String trimmed=raw.trim();
+            if(trimmed.isEmpty())continue;
+            if(isSingleWord(trimmed))items.add(trimmed);
+            else items.addAll(SpeechChunks.split(trimmed));
+        }
+        if(items.isEmpty())return;
+        prefetchExecutor.execute(()->{
+            for(String chunk:items){
+                if(destroyed||gen!=prefetchGeneration.get())return;
+                try{pronunciationFile(chunk,accent,isSingleWord(chunk));}
+                catch(Exception ignored){return;}
+            }
+        });
+    }
     void playOnlineChunk(java.util.List<String> chunks,int index,String accent,double speed,int generation,boolean single){
         if(destroyed||generation!=audioGeneration.get())return;
         if(index>=chunks.size()){speechDone("");return;}
         String text=chunks.get(index);
         notice(single?"正在载入词典发音…":"正在载入在线整句语音…");
+        if(index+1<chunks.size()){
+            prefetchOnline(chunks.subList(index+1,Math.min(chunks.size(),index+3)),accent);
+        }
         executor.execute(()->{
             try{
                 File file=pronunciationFile(text,accent,single);
@@ -370,6 +395,16 @@ public class MainActivity extends Activity {
                         String source=p.optString("source","dictionary").equals("system")?"system":"dictionary";
                         String requestTag=p.optString("request_id","");
                         runOnUiThread(()->startSpeech(text,accent,speed,source,requestTag));response.put("ok",true);
+                    }else if(action.equals("prefetch")){
+                        String accent=p.optString("accent","us").equals("uk")?"uk":"us";
+                        String source=p.optString("source","dictionary").equals("system")?"system":"dictionary";
+                        if(source.equals("dictionary")){
+                            JSONArray arr=p.optJSONArray("texts");
+                            java.util.List<String> texts=new java.util.ArrayList<>();
+                            if(arr!=null){for(int i=0;i<arr.length()&&i<6;i++){String t=arr.optString(i,"").trim();if(!t.isEmpty())texts.add(t);}}
+                            prefetchOnline(texts,accent);
+                        }
+                        response.put("ok",true);
                     }else if(action.equals("pause")){
                         runOnUiThread(()->{onlinePaused=!onlinePaused;if(wordPlayer!=null){try{if(wordPlayer.isPlaying()){wordPlayer.pause();notice("已暂停");}else{wordPlayer.start();notice("继续发音");}}catch(Exception ignored){}return;}if(paused){paused=false;utterance="speech-"+System.nanoTime();speakFromOffset();notice("继续朗读");}else if(tts.isSpeaking()){paused=true;utterance="paused";tts.stop();notice("已暂停");}});response.put("ok",true);
                     }else if(action.equals("stop")){runOnUiThread(()->stopAudio());response.put("ok",true);
@@ -452,7 +487,7 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed(){web.evaluateJavascript("window.handleBack()",null);}
     @Override protected void onDestroy(){
         destroyed=true;audioGeneration.incrementAndGet();releaseWordPlayer();
-        if(tts!=null){tts.stop();tts.shutdown();}executor.shutdownNow();
+        if(tts!=null){tts.stop();tts.shutdown();}executor.shutdownNow();prefetchExecutor.shutdownNow();
         if(dictionary!=null)dictionary.close();if(web!=null){web.removeJavascriptInterface("ReaderNative");web.destroy();web=null;}
         super.onDestroy();
     }

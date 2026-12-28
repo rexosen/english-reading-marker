@@ -32,8 +32,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "android" / "app" / "src" / "main" / "assets"
 TARGET = ROOT / "ios" / "WebResources"
 
-# index.html 里按这个顺序加载三个脚本，同步顺序必须一致
-PAGES = ["index.html", "sync-core.js", "learning.js", "app.js"]
+# index.html 里按这个顺序加载脚本，同步顺序必须一致
+PAGES = ["index.html", "sync-core.js", "learning.js", "memorize.js", "app.js"]
 
 # iOS 专属的桥接兼容层（不进 index.html，由原生当 user script 注入）
 SHIM_CANDIDATES = [ROOT / "ios" / "Web" / "ios-shim.js", TARGET / "ios-shim.js"]

@@ -35,6 +35,8 @@ from src.domain import python_offset_to_qt, qt_offset_to_python
 from src.dictation import compare
 from src.dictionary import cached_translation, format_translation_html, lookup_chinese, lookup_local_entry
 from src.listening import ListeningReviews
+from src.memorize import MemorizeRepository
+from src.memorize_ui import MemorizeDialog
 from src.study import StudyRepository, sentence_ranges
 from src.storage import backup_database, backup_details, schedule_restore, audio_cache_stats, clear_audio_cache
 from src.theme import get_theme, is_dark_theme
@@ -43,6 +45,7 @@ from src.theme import get_theme, is_dark_theme
 class StudyUi:
     def init_study_ui(self):
         self.study = StudyRepository(self.repository)
+        self.memorize = MemorizeRepository(self.repository.connection, reader_repo=self.repository)
         self.listening = ListeningReviews(self.repository.database_path.parent / 'listening_reviews.json', study=self.study)
         self.display_settings = QSettings(str(self.repository.database_path.parent / 'display.ini'), QSettings.Format.IniFormat)
         defaults = {'size': 18, 'line': 160, 'margin': 22, 'theme': 'paper', 'image': '', 'opacity': 22, 'width': 1200}
@@ -65,6 +68,7 @@ class StudyUi:
         self.reader.set_background_options(self.display_options)
         self.apply_display()
         menu = self.menuBar().addMenu('学习与阅读')
+        menu.addAction('背单词（扇贝模式）', self.open_memorize)
         menu.addAction('生词复习卡片', self.open_review)
         menu.addAction('句子收藏与笔记', self.open_notes)
         menu.addAction('听写练习（当前文章）', self.open_dictation)
@@ -283,6 +287,10 @@ class StudyUi:
                 f'{formatted_def}'
             )
         return body
+
+    def open_memorize(self):
+        dialog = MemorizeDialog(self, self.memorize, getattr(self, '_speak', None))
+        dialog.exec()
 
     def open_review(self):
         dialog = QDialog(self)
@@ -797,6 +805,19 @@ class StudyUi:
             offset = top - padding if bottom - top > height - 2 * padding else bottom - height + padding
             bar.setValue(bar.value() + offset)
 
+    def _prefetch_upcoming_sentences(self, count: int = 3):
+        if getattr(self, 'audio_engine', '') != 'neural' or not hasattr(self, 'neural'):
+            return
+        if not self._sentences:
+            return
+        order = self._sentence_order()
+        if not order:
+            return
+        pos = order.index(self._sentence_index) if self._sentence_index in order else -1
+        upcoming = [self._sentences[idx][2] for idx in order[pos + 1 : pos + 1 + count]]
+        if upcoming:
+            self.neural.prefetch(upcoming, accent=self.audio_accent, speed=self.audio_speed)
+
     def _play_sentence(self):
         if not self._sentence_active:
             return
@@ -805,6 +826,7 @@ class StudyUi:
         self.sentence_label.setText(f'第 {self._sentence_index + 1}/{len(self._sentences)} 句 · 第 {self._sentence_round + 1}/{self.sentence_repeat.value()} 遍')
         self._sentence_spoken = False
         self._speak_system(text)
+        self._prefetch_upcoming_sentences(3)
 
     def _sentence_speech_state(self, state):
         if not self._sentence_active:
@@ -938,7 +960,12 @@ class StudyUi:
 
     def _dictation_play(self, sentences, state):
         self.stop_audio()
-        self._speak_system(sentences[state['index']][2])
+        idx = state['index']
+        self._speak_system(sentences[idx][2])
+        if getattr(self, 'audio_engine', '') == 'neural' and hasattr(self, 'neural'):
+            upcoming = [s[2] for s in sentences[idx + 1 : idx + 3]]
+            if upcoming:
+                self.neural.prefetch(upcoming, accent=self.audio_accent, speed=self.audio_speed)
 
     def _dictation_check(self, sentences, state, typed, feedback, info):
         result = compare(sentences[state['index']][2], typed.toPlainText())

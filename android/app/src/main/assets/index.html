@@ -145,9 +145,20 @@ a{color:var(--blue)}
 .preview{min-height:140px;padding:16px;border-radius:14px;border:1px solid var(--border)}
 button:disabled{opacity:.45}
 #main [data-note]{text-align:left;width:100%}
+.mem-kpi-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:8px 0 12px}
+.mem-btn-start{background:#10b981;color:#fff;border-color:#10b981;font-weight:700;font-size:16px;padding:13px 16px}
+.mem-action-row{display:flex;gap:8px}
+.mem-action-row button{flex:1;height:46px;font-weight:700;font-size:15px}
+.mem-btn-ok{background:#10b981;color:#fff;border-color:#10b981}
+.mem-btn-warn{background:#f59e0b;color:#fff;border-color:#f59e0b}
+.mem-btn-err{background:#ef4444;color:#fff;border-color:#ef4444}
+.mem-meaning-box{font-size:18px;font-weight:700;padding:12px 14px;border-radius:10px;background:rgba(16,185,129,0.12);border-left:4px solid #10b981;line-height:1.55}
+.mem-hl{background:#fde68a;color:#78350f;padding:1px 4px;border-radius:4px;font-weight:700}
+.mem-choices{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.mem-choice-btn{text-align:left;padding:12px 14px;font-size:15px;line-height:1.45}
 </style></head><body>
 <header class="top"><div class="top-brand"><div class="brand">英语阅读标记器</div><div id="syncStatus">本机保存 · 尚未连接电脑</div></div><div class="top-actions"><button class="small" data-page="stats">统计</button><button class="small" data-page="settings">显示</button><button class="small" id="audioSettings">发音</button><button class="small" id="syncNow">同步</button></div><div class="top-progress" aria-hidden="true"><div id="topProgressFill"></div></div></header>
-<nav class="tabs"><button data-page="articles">文章</button><button data-page="vocabulary">生词本</button><button data-page="notes">句子笔记</button><button data-page="connect">连接电脑</button></nav>
+<nav class="tabs"><button data-page="articles">文章</button><button data-page="memorize">背单词</button><button data-page="vocabulary">生词本</button><button data-page="notes">句子笔记</button><button data-page="connect">连接电脑</button></nav>
 <main id="main"></main>
 <div id="playerBackdrop" class="player-backdrop" hidden></div>
 <section id="playerDock" class="player-dock" hidden aria-label="精听播放控制"></section>
@@ -155,4 +166,4 @@ button:disabled{opacity:.45}
 <div id="lookupOverlay" class="overlay" hidden><section class="sheet"><div class="row"><h3 id="lookupTitle" class="grow"></h3><button class="small" id="closeLookup">关闭</button></div><div id="lookupDefinition" class="definition"></div><div class="actions"><button id="lookupSpeak">▶ 发音 / 朗读</button><button id="lookupMark">划线 / 取消</button><button id="lookupSave" class="primary">加入生词本</button><button id="lookupNote">收藏句段</button></div></section></div>
 <div id="audioOverlay" class="overlay" hidden><section class="sheet"><h3>发音与语速</h3><label>朗读来源</label><select id="audioSource"><option value="dictionary">在线语音（单词词典＋整句朗读）</option><option value="system">系统英文语音</option></select><label>口音</label><select id="audioAccent"><option value="us">美式发音</option><option value="uk">英式发音</option></select><label>播放速度（单词、句子和全文）</label><select id="audioSpeed"><option value="0.6">0.6 倍速 · 更慢</option><option value="0.75">0.75 倍速 · 推荐</option><option value="0.9">0.9 倍速</option><option value="1">1 倍速 · 原速</option><option value="1.25">1.25 倍速 · 抗干扰</option></select><p class="muted">在线模式：单词用有道音频（无需电脑）；整句朗读自动选择可用通道——手机开全局 VPN 时可直连谷歌语音独立使用，或经电脑代理（微软神经语音，需电脑开机并开启同步），哪条路通用哪条，失败回退系统语音。系统模式可离线使用，声音取决于手机语音包。</p><div class="actions"><button id="saveAudioSettings" class="primary">保存设置</button><button id="cancelAudioSettings">取消</button></div></section></div>
 <div id="toast" hidden></div>
-<script src="sync-core.js"></script><script src="learning.js"></script><script src="app.js"></script></body></html>
+<script src="sync-core.js"></script><script src="learning.js"></script><script src="memorize.js"></script><script src="app.js"></script></body></html>

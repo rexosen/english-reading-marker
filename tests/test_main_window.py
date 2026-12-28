@@ -773,6 +773,31 @@ class MainWindowTests(unittest.TestCase):
         QTest.keyClick(self.window.reader, Qt.Key.Key_2, Qt.KeyboardModifier.ControlModifier)
         self.assertEqual(self.window.audio_speed, 1.0)
 
+        # 小键盘 1/2 同样支持快速切倍速
+        QTest.keyClick(self.window.reader, Qt.Key.Key_2, Qt.KeyboardModifier.KeypadModifier)
+        self.assertEqual(self.window.audio_speed, 0.75)
+        QTest.keyClick(self.window.reader, Qt.Key.Key_1, Qt.KeyboardModifier.KeypadModifier)
+        self.assertEqual(self.window.audio_speed, 1.0)
+
+        # 焦点不在正文（在按钮或左侧文章列表）时按 1/2 也能切倍速
+        self.window.audio_settings_button.setFocus()
+        QTest.keyClick(self.window.audio_settings_button, Qt.Key.Key_2)
+        self.assertEqual(self.window.audio_speed, 0.75)
+        self.window.article_list.setFocus()
+        QTest.keyClick(self.window.article_list, Qt.Key.Key_1)
+        self.assertEqual(self.window.audio_speed, 1.0)
+
+        # 焦点在搜索框或数字输入框时，1/2 照常输入不劫持
+        self.window.article_search.clear()
+        self.window.article_search.setFocus()
+        QTest.keyClick(self.window.article_search, Qt.Key.Key_2)
+        self.assertEqual(self.window.audio_speed, 1.0)
+        self.assertEqual(self.window.article_search.text(), "2")
+
+        self.window.sentence_repeat.setFocus()
+        QTest.keyClick(self.window.sentence_repeat, Qt.Key.Key_2)
+        self.assertEqual(self.window.audio_speed, 1.0)
+
     def test_audio_button_is_a_plain_speed_toggle_without_a_dialog(self):
         from PySide6.QtWidgets import QToolButton
 

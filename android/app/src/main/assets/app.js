@@ -7,6 +7,7 @@ try{state=JSON.parse(localStorage.getItem('reader-v1')||'null');}catch(error){al
 if(!state)state={client_id:uuid(),instance:null,articles:[],outbox:[],conflicts:[],errors:[],config:{url:'',token:''},translations:{}};
 if(!state.study)state.study={};
 if(!Array.isArray(state.vocabulary_manual))state.vocabulary_manual=[];
+if(!state.memorize)state.memorize={cards:[],progress:{},daily:{},settings:{daily_new_limit:20,daily_review_limit:60,group_size:10,auto_pronounce:true,order_mode:'freq'}};
 if(!state.display)state.display={size:21,line:1.75,width:780,margin:18,theme:'paper',image:'',opacity:22};
 if(!state.audio)state.audio={accent:'us',speed:0.75,source:'dictionary'};
 let page='articles',activeId=null,selected=null,currentDefinition='',lookupSequence=0,busy=false,lastSync='',lastError='',restoring=false;
@@ -26,7 +27,7 @@ function article(){return state.articles.find(a=>a.id===activeId);}
 function enqueue(type,fields){
  const before=SyncCore.clone(state),op={id:uuid(),type,...fields};
  if(type==='progress')state.outbox=state.outbox.filter(x=>!(x.type==='progress'&&x.article_id===op.article_id));
- state.outbox.push(op);SyncCore.apply(state.articles,op,state.study,state.vocabulary_manual);
+ state.outbox.push(op);SyncCore.apply(state.articles,op,state.study,state.vocabulary_manual,state.memorize);
  try{save();}catch(error){state=before;throw error;}
  updateStatus();return op;
 }
@@ -53,7 +54,7 @@ async function sync(manual=false){
   const previous=state;state=SyncCore.merge(state,response);
   try{save();}catch(error){state=previous;throw error;}
   lastError='';lastSync=new Date().toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
-  if(page==='read')updateReader();else if(!['connect','paste','review','noteEdit','settings','backups','notes','stats'].includes(page)&&!document.activeElement?.matches('input,textarea,select'))render();else if(manual&&page==='connect')render();else if(page==='connect')renderConflicts();
+  if(page==='read')updateReader();else if(!(typeof isMemorizeActive==='function'&&isMemorizeActive())&&!['connect','paste','review','noteEdit','settings','backups','notes','stats'].includes(page)&&!document.activeElement?.matches('input,textarea,select'))render();else if(manual&&page==='connect')render();else if(page==='connect')renderConflicts();
   if(manual)toast(state.conflicts.length?'已同步，请在连接页面处理名称冲突':'同步完成');
  }catch(error){lastError=error.message;if(manual)toast(error.message+'；请检查电脑服务、Wi-Fi 和防火墙允许项');}
  finally{busy=false;updateStatus();}
@@ -73,6 +74,7 @@ function render(){
  if(page!=='read'&&typeof hidePlayerDock==='function')hidePlayerDock();
  document.querySelectorAll('.tabs [data-page]').forEach(button=>button.classList.toggle('active',button.dataset.page===page||(page==='read'&&button.dataset.page==='articles')));
  if(page==='articles')renderArticles();
+ if(page==='memorize')renderMemorize();
  if(page==='read')renderReader();
  if(page==='vocabulary')renderVocabulary();
  if(page==='connect')renderConnect();
